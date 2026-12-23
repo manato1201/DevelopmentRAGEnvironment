@@ -157,34 +157,33 @@ def vex_function_exists(name: str, vcc: str, workdir: Path) -> bool:
     return "undefined function" not in (proc.stdout + proc.stderr)
 
 
-def saved_vex_keys(base_dir: str, only: set[str]) -> list[str]:
-    folder = Path(base_dir) / "localRAG" / "reference" / "vex"
-    keys = [p.stem.replace("_", "/", 1) for p in sorted(folder.glob("*.json"))] if folder.is_dir() else []
-    return [k for k in keys if not only or k in only]
-
-
-def saved_node_keys(base_dir: str, only: set[str]) -> list[str]:
-    folder = Path(base_dir) / "localRAG" / "reference" / "node"
-    keys = [p.stem.replace("_", "/", 1) for p in sorted(folder.glob("*.json"))] if folder.is_dir() else []
-    return [k for k in keys if not only or k in only]
-
-
-def saved_apex_keys(base_dir: str, only: set[str]) -> list[str]:
-    """保存した APEX の説明のキー。ファイル名は、キーを小文字にして "/"・"-" を "_" にしたもの（apex_skel_getparent）なので、
-    一覧データ（catalog）のキー（apex/skel--GetParent）と、ファイル名の形で突き合わせて、本物のキーに戻す。"""
-    folder = Path(base_dir) / "localRAG" / "reference" / "apex"
+def _saved_keys(base_dir: str, kind: str, only: set[str]) -> list[str]:
+    """保存した説明のキー。ファイル名は、キーを小文字にして "/"・"-"・"." などを "_" にしたもの（sop_kinefx_adapttoterrain）なので、
+    一覧データ（catalog）のキー（sop/kinefx--adapttoterrain）と、ファイル名の形で突き合わせて、本物のキーに戻す。
+    一覧に無いもの（Mountain など。Houdini の外では、シェルフツールも）は、最初の "_" を "/" にする。"""
+    folder = Path(base_dir) / "localRAG" / "reference" / kind
     if not folder.is_dir():
         return []
-    by_slug = {rd.slug(i["key"]): i["key"] for i in rd.catalog("apex")}
+    by_slug = {rd.slug(i["key"]): i["key"] for i in rd.catalog(kind)}
     keys = [by_slug.get(p.stem, p.stem.replace("_", "/", 1)) for p in sorted(folder.glob("*.json"))]
     return [k for k in keys if not only or k in only]
 
 
+def saved_vex_keys(base_dir: str, only: set[str]) -> list[str]:
+    return _saved_keys(base_dir, "vex", only)
+
+
+def saved_node_keys(base_dir: str, only: set[str]) -> list[str]:
+    return _saved_keys(base_dir, "node", only)
+
+
+def saved_apex_keys(base_dir: str, only: set[str]) -> list[str]:
+    return _saved_keys(base_dir, "apex", only)
+
+
 def saved_shelf_keys(base_dir: str, only: set[str]) -> list[str]:
     """保存したシェルフツールの説明のキー（shelf/<ツールの内部名の slug>。ファイル名 shelf_sop_box → shelf/sop_box）。"""
-    folder = Path(base_dir) / "localRAG" / "reference" / "shelf"
-    keys = [p.stem.replace("_", "/", 1) for p in sorted(folder.glob("*.json"))] if folder.is_dir() else []
-    return [k for k in keys if not only or k in only]
+    return _saved_keys(base_dir, "shelf", only)
 
 
 def merge_parms(previous: dict | None, new: dict) -> dict:

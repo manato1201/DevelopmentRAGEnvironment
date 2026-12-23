@@ -113,26 +113,42 @@ def _arrange(parent, by_name: dict, keep: set) -> None:
             pass
 
 
+def _only_houdini_at(points: list) -> bool:
+    """画面のその点に見えている窓が、すべて、この Houdini の同じ最上位の窓のものか（Windows）。
+    ネットワークエディタの描画面は、Qt の部品ではない別の窓（OpenGL）で、QApplication.widgetAt が None を返す（2026-12-23。
+    widgetAt で調べると、何も重なっていないのに撮れなかった）。ほかのアプリや、Houdini の小窓が重なっていれば False。"""
+    import ctypes
+    import ctypes.wintypes as wt
+
+    user32 = ctypes.WinDLL("user32")
+    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wt.POINT], wt.HWND
+    user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wt.HWND, wt.UINT], wt.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+    ratio = hou.qt.mainWindow().devicePixelRatioF()
+    roots = set()
+    for x, y in points:
+        root = user32.GetAncestor(user32.WindowFromPoint(wt.POINT(int(x * ratio), int(y * ratio))), 2)  # 2 = GA_ROOT
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+        if pid.value != os.getpid():
+            return False
+        roots.add(root)
+    return len(roots) == 1
+
+
 def _grab(editor):
     """ネットワークエディタのペインを、画面から切り出す（qtScreenGeometry の矩形）。ほかのウィンドウが重なっていれば None。
-    screen_capture._grab_network_pane と同じ重なりの検査をするが、「ほぼ単色」の検査はしない
+    screen_capture._grab_network_pane と違い、「ほぼ単色」の検査はしない
     （ノードが 2〜3 個の小さなネットワークは、広いペインのほとんどが背景で、単色と判定されて撮れなかった。中身は _trim で確かめる）。"""
     from PySide6.QtCore import QPoint
     from PySide6.QtGui import QGuiApplication
-    from PySide6.QtWidgets import QApplication
 
     rect = editor.qtScreenGeometry()
     x, y, w, h = int(rect.x()), int(rect.y()), int(rect.width()), int(rect.height())
     if w < 200 or h < 120:
         return None
-    windows = set()
-    for fx in (0.08, 0.3, 0.5, 0.7, 0.92):
-        for fy in (0.1, 0.35, 0.6, 0.9):
-            widget = QApplication.widgetAt(QPoint(x + int(w * fx), y + int(h * fy)))
-            if widget is None:
-                return None
-            windows.add(id(widget.window()))
-    if len(windows) != 1:
+    points = [(x + int(w * fx), y + int(h * fy)) for fx in (0.08, 0.3, 0.5, 0.7, 0.92) for fy in (0.1, 0.35, 0.6, 0.9)]
+    if not _only_houdini_at(points):
         return None
     screen = QGuiApplication.screenAt(QPoint(x + w // 2, y + h // 2))
     if screen is None:
@@ -152,7 +168,42 @@ def _close_start_dialogs() -> None:
                 log(f"閉じた小窓: {widget.windowTitle()}")
         except Exception:  # noqa: BLE001
             continue
+    _close_native_windows("Start Here")
     QApplication.processEvents()
+
+
+def _close_native_windows(title: str) -> None:
+    """この Houdini の、題名が title の窓を閉じる（Windows）。Houdini 22 の「Start Here」は、Qt の topLevelWidgets に
+    出てこないので、上の方法では閉じられない（2026-12-23）。"""
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+
+        user32 = ctypes.WinDLL("user32")
+        callback_type = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        user32.EnumWindows.argtypes = [callback_type, wt.LPARAM]
+        user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+        user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        user32.IsWindowVisible.argtypes = [wt.HWND]
+        user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        found = []
+
+        def visit(handle, _param):
+            pid = wt.DWORD()
+            user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+            if pid.value == os.getpid() and user32.IsWindowVisible(handle):
+                text = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(handle, text, 256)
+                if text.value == title:
+                    found.append(handle)
+            return True
+
+        user32.EnumWindows(callback_type(visit), 0)
+        for handle in found:
+            user32.PostMessageW(handle, 0x0010, 0, 0)  # WM_CLOSE
+            log(f"閉じた小窓: {title}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"小窓を閉じられませんでした: {exc!r}")
 
 
 def _keep_on_top(on: bool) -> None:

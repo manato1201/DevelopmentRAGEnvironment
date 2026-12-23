@@ -23,6 +23,7 @@ import reference_data as rd  # noqa: E402
 from recipe_common import input_specs  # noqa: E402
 from recipes_more import VEX_MORE  # noqa: E402
 from recipes_vex import VEX_RECIPES  # noqa: E402
+from recipes_vex_fill import VEX_FILL, VEX_TEXT_ONLY  # noqa: E402
 
 DEFAULT_CONFIG = Path.home() / ".houdini" / "rag_chatbot_config.json"
 BASE = {"grid": "板（Grid）", "sphere": "球（Sphere）", "box": "箱（Box）"}
@@ -37,14 +38,21 @@ def describe(spec: dict) -> str:
 
 
 def example_text(recipe: dict) -> str:
+    if recipe.get("example"):  # つなぎ方を書くレシピ
+        return recipe["example"]
     code = " ".join(line.strip() for line in recipe["parms"]["snippet"].splitlines())
     inputs = input_specs(recipe)
-    if len(inputs) == 1:
+    if recipe.get("source"):
+        source = recipe["source"] if recipe["source"].endswith("。") else f"入力は、{recipe['source']}です。"
+    elif len(inputs) == 1:
         source = f"入力は、{describe(inputs[0])}です。"
     else:
         source = "".join(f"{i + 1} 番目の入力は、{describe(spec)}。" for i, spec in enumerate(inputs))[:-1] + "です。"
-    run_over = "Primitives" if recipe["parms"].get("class") == 1 else "Points（初期値）"
-    return f"Attribute Wrangle ノードを置き、Run Over を {run_over} にして、VEXpression に次の式を書きます: {code}　{source}"
+    run_over = {0: "Detail (only once)", 1: "Primitives"}.get(recipe["parms"].get("class"), "Points（初期値）")
+    spare = ""
+    if recipe.get("spare"):
+        spare = f"{'、'.join(recipe['spare'])} の欄は、VEXpression の右の「パラメータを作る」ボタンで追加します。"
+    return f"Attribute Wrangle ノードを置き、Run Over を {run_over} にして、VEXpression に次の式を書きます: {code}　{spare}{source}"
 
 
 def main() -> int:
@@ -57,22 +65,24 @@ def main() -> int:
     base_dir = str(os.environ.get("RAGREEL_BRIDGE_DIR") or cfg.get("local_bridge_dir") or "")
     only = {k.strip() for k in args.only.split(",") if k.strip()}
     done = missing = 0
-    for recipe in [*VEX_RECIPES, *VEX_MORE]:
-        if only and recipe["key"] not in only:
+    texts = [(r["key"], example_text(r), r["see"] + "。") for r in [*VEX_RECIPES, *VEX_MORE, *VEX_FILL]]
+    texts += [(key, example, point) for key, (example, point) in VEX_TEXT_ONLY.items()]
+    for key, example, point in texts:
+        if only and key not in only:
             continue
-        path = rd.entry_path(base_dir, "vex", recipe["key"])
+        path = rd.entry_path(base_dir, "vex", key)
         if not path.is_file():
             missing += 1
-            print(f"  --  {recipe['key']}: 保存した説明がありません")
+            print(f"  --  {key}: 保存した説明がありません")
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
-        data["example"] = example_text(recipe)
-        data["example_point"] = recipe["see"] + "。"
+        data["example"] = example
+        data["example_point"] = point
         if len(data["example"]) > rd.MAX_FIELD_CHARS or len(data["example_point"]) > rd.MAX_FIELD_CHARS:
-            print(f"  NG  {recipe['key']}: 長すぎます")
+            print(f"  NG  {key}: 長すぎます")
             continue
         if args.dry_run:
-            print(f"  {recipe['key']}: {data['example'][:120]}")
+            print(f"  {key}: {data['example'][:120]}")
         else:
             path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         done += 1

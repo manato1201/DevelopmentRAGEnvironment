@@ -13,6 +13,7 @@
 
 import json
 import os
+import re
 import sys
 
 import hou  # noqa: E402  (hython の中でだけ動く)
@@ -88,7 +89,7 @@ def _parm_rows(node, parms: dict) -> list:
         tup = node.parmTuple(name)
         template = tup.parmTemplate() if tup is not None else (node.parm(name).parmTemplate() if node.parm(name) is not None else None)
         label = template.label() if template is not None else name
-        if isinstance(value, str) and value.startswith("@"):
+        if isinstance(value, str) and re.fullmatch(r"@[A-Za-z_]\w*", value) and name != "snippet":  # "@名前" はノードのパス。"@P.y = …" のようなコードは、そのまま
             value = f"{value[1:]} のパス"
         rows.append({"name": name, "label": label, "where": folders.get(template.name() if template is not None else name, ""),
                      "value": _value_text(template, value) if template is not None else str(value)})
@@ -191,8 +192,17 @@ def conditions_for(recipe: dict) -> dict:
         sweep = recipe.get("sweep")
         if sweep and not sweep.get("node"):
             parms[sweep["parm"]] = sweep["to"]
+        _shot["add_spare"](node, recipe.get("spare"))
         _shot["set_parms"](node, parms)
         info = _node_info(node, "node", parms)
+        for name, value in (recipe.get("spare") or {}).items():
+            if name in parms:
+                continue
+            if isinstance(value, dict):
+                text = "、".join(f"位置 {k} で {v}" for k, v in value["ramp"])
+            else:
+                text = ", ".join(str(v) for v in value) if isinstance(value, (list, tuple)) else str(value)
+            info["parms"].append({"name": name, "label": name, "where": "追加したパラメータ", "value": text})
         if recipe.get("vop"):
             info["vop"] = []
             for spec in recipe["vop"].get("nodes") or []:

@@ -146,6 +146,11 @@ from recipes_vex import VEX_RECIPES  # noqa: E402
 
 RECIPES.extend(VEX_RECIPES)
 
+# 実例が空欄だった VEX の関数（recipes_vex_fill.py。2026-12-23）
+from recipes_vex_fill import VEX_FILL  # noqa: E402
+
+RECIPES.extend(VEX_FILL)
+
 
 # シミュレーション（recipes_sim.py）を足す
 from recipes_sim import build as _build_sim  # noqa: E402

@@ -69,8 +69,16 @@ def created_type(category, name):
     return node_type
 
 
+def type_name(name):
+    """キーの名前を、Houdini の種類の名前にする（kinefx--x → kinefx::x、geotolayer-2.0 → geotolayer::2.0）。"""
+    import re
+
+    return re.sub(r"-(\d+(?:\.\d+)?)$", r"::\1", name.replace("--", "::")).rstrip("-")
+
+
 def resolve(category, name):
     """名前から種類を探す。まず、createNode で実際にできる種類。版つき（mountain::2.0）や、別名（transform → xform）も、表示名が同じなら拾う。"""
+    name = type_name(name)
     node_type = created_type(category, name)
     if node_type is not None:
         return node_type

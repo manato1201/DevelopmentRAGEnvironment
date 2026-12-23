@@ -119,6 +119,24 @@ def ineffective_sweep(node, target, sweep: dict) -> list[str]:
     return [] if first != last else [f"{sweep['parm']}（動きの最初と最後で、形が同じ）"]
 
 
+def add_spare(node, spare: dict) -> None:
+    """chf などが読む、追加のパラメータを作る（VEXpression の欄の右のボタンで作るものと同じ）。値の型で、欄の種類が決まる。"""
+    for name, value in (spare or {}).items():
+        if isinstance(value, dict) and "ramp" in value:
+            node.addSpareParmTuple(hou.RampParmTemplate(name, name, hou.rampParmType.Float))
+            keys = [k for k, _ in value["ramp"]]
+            node.parm(name).set(hou.Ramp([hou.rampBasis.CatmullRom] * len(keys), keys, [v for _, v in value["ramp"]]))
+            continue
+        if isinstance(value, str):
+            template = hou.StringParmTemplate(name, name, 1, default_value=(value,))
+        elif isinstance(value, int):
+            template = hou.IntParmTemplate(name, name, 1, default_value=(value,))
+        else:
+            values = tuple(value) if isinstance(value, (list, tuple)) else (value,)
+            template = hou.FloatParmTemplate(name, name, len(values), default_value=values)
+        node.addSpareParmTuple(template)
+
+
 def make_node(parent, type_names, name: str):
     names = type_names if isinstance(type_names, (list, tuple)) else [type_names]
     category = parent.childTypeCategory()
@@ -423,6 +441,7 @@ def main() -> None:
             node.setInput(i, src)
         if recipe.get("vop"):
             build_vop(node, recipe["vop"])
+        add_spare(node, recipe.get("spare"))
     lighting = bool(recipe.get("lighting"))
     if mode != "before":  # ライト（/obj に置く）は、「適用後」にだけ置く
         for spec in recipe.get("lights") or []:

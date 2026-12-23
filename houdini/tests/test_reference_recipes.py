@@ -76,10 +76,13 @@ class RecipeShapeTest(unittest.TestCase):
         self.assertGreaterEqual(len(vex), 70)
         for recipe in vex:
             self.assertEqual(recipe["type"], ["attribwrangle"], recipe["key"])
-            self.assertTrue(str(recipe["parms"].get("snippet") or "").strip(), recipe["key"])
+            # つなぎ方を書くレシピ（グループを作って Blast で消す、など）は、式が、途中の wrangle にある
+            nodes = (recipe.get("graph") or {}).get("nodes") or [recipe]
+            snippet = "\n".join(str((n.get("parms") or {}).get("snippet") or "") for n in nodes).strip()
+            self.assertTrue(snippet, recipe["key"])
             self.assertTrue(str(recipe.get("see") or "").strip(), recipe["key"])
             name = recipe["key"].split("/")[1]
-            self.assertIn(name, recipe["parms"]["snippet"], f"{recipe['key']}: the snippet must use the function it explains")
+            self.assertIn(name, snippet, f"{recipe['key']}: the snippet must use the function it explains")
 
     def test_shelf_recipes_reuse_node_recipes_or_create_a_shape(self) -> None:
         node_keys = {r["key"] for r in RECIPES if r["kind"] == "node"}
