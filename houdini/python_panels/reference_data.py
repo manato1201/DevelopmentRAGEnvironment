@@ -47,6 +47,7 @@ HOUDINI_REFERENCE_NODES_URL = "https://raw.githubusercontent.com/manato1201/Houd
 HOUDINI_REFERENCE_SITE = "https://houdini-reference.vercel.app"
 SECTION_KEYS = ("what", "use", "example", "example_point", "when")
 MAX_FIELD_CHARS = 700
+MAX_CODE_CHARS = 4000  # コード全文（改行・字下げを保つ）。Worker の上限と同じ
 REFERENCE_MAX_TOKENS = 1800   # 説明 1 件の出力の上限（5 つの欄 × 700 文字以内。思考も数える）
 REFERENCE_EFFORT = "low"      # 短い要約なので、思考は浅くてよい（費用と時間を抑える）
 MAX_REFERENCE_ITEMS = 3
@@ -494,7 +495,38 @@ def sanitize_entry(entry: dict | None) -> dict | None:
     conditions = reference_conditions.clean(entry.get("conditions"))  # 同じ結果にする条件（2026-11-28）。形の決まった、機械で作った材料なので、そのまま残す
     if conditions is not None:
         clean["conditions"] = conditions
+    code = _code(entry.get("code"))  # コード全文（APEX Script など）。改行と字下げは、そのまま
+    if code:
+        clean["code"] = code
     return clean
+
+
+def _code(value: object) -> str:
+    return value.replace("\r\n", "\n").strip("\n")[:MAX_CODE_CHARS] if isinstance(value, str) and value.strip() else ""
+
+
+def code_blocks(entry: dict | None) -> list[tuple[str, str]]:
+    """詳細の「コード全文」に出す (見出し, コード)。説明の code があればそれ、無ければ撮影のネットワークのコード。"""
+    if not isinstance(entry, dict):
+        return []
+    code = _code(entry.get("code"))
+    if code:
+        return [("", code)]
+    return reference_conditions.code_rows(entry.get("conditions"))
+
+
+def _code_html(item: dict, entry: dict | None) -> str:
+    blocks = code_blocks(entry)
+    if not blocks:
+        return ""
+    esc = html.escape
+    title = "APEX Script のコード全文" if item.get("kind") == "apex" else "コード全文"
+    parts = [_heading(f"{title}（選んでコピーできます）")]
+    for label, code in blocks:
+        if label and len(blocks) > 1:
+            parts.append(f"<p style='margin-bottom:0;color:{_TEXT_MUTED}'>{esc(label)}</p>")
+        parts.append(f"<pre style='white-space:pre-wrap;background:#111827;color:#e5e7eb;padding:8px;margin:2px 0'>{esc(code)}</pre>")
+    return "".join(parts)
 
 
 def parse_entry(text: str) -> dict | None:
@@ -532,6 +564,9 @@ def save_entry(base_dir: str | Path, kind: str, key: str, entry: dict, meta: dic
     path = entry_path(base_dir, kind, key)
     data = {k: _clip(entry.get(k)) for k in SECTION_KEYS}
     data.update({k: v for k, v in (meta or {}).items() if isinstance(v, (str, int, float, bool, list))})
+    code = _code(entry.get("code"))
+    if code:
+        data["code"] = code
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -625,6 +660,7 @@ def entry_html(item: dict, entry: dict | None, references: list[dict] | None = N
         parts.append("</ul>")
     if media:
         parts.append(media)
+    parts.append(_code_html(item, entry))  # コード全文は、ノード画面のすぐ下（2026-12-24）
     analogy = tool_analogies.for_item(item)  # Maya・Blender でいうと（手で書いた対応だけ。2026-11-25、A27）
     if analogy:
         parts.append(tool_analogies.html_block(analogy))

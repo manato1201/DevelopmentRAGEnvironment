@@ -27,6 +27,12 @@ assert.ok(!("Bad-Key" in withCond.conditions.nodes[0]), "odd keys are dropped");
 assert.equal(ref.cleanConditions({ frame: 1, nodes: [] }), null, "no nodes, no conditions");
 assert.equal(ref.cleanConditions({ nodes: Array.from({ length: 40 }, () => ({ note: "x".repeat(600), more: "y".repeat(600) })) }), null, "too large is rejected");
 assert.equal(ref.cleanEntryBody({ what: "x", conditions: "text" }).conditions, undefined);
+// コード全文（APEX Script など）は、改行と字下げを保って、4000 字まで
+const script = "a = 2.0\nif a > 1.0:\n    a = 3.0\nBindOutput(a)";
+assert.equal(ref.cleanEntryBody({ what: "足す", code: script }).code, script);
+assert.equal(ref.cleanEntryBody({ what: "足す", code: "x".repeat(9000) }).code.length, 4000);
+assert.equal(ref.cleanEntryBody({ what: "足す", code: ["a"] }).code, undefined);
+assert.equal(ref.cleanEntryBody({ what: "足す", code: "  \n " }).code, undefined);
 const code = "x".repeat(1500);
 assert.equal(ref.cleanConditions({ nodes: [{ name: "n", parms: [{ name: "snippet", value: code }] }] }).nodes[0].parms[0].value.length, 1500, "code is kept whole");
 assert.equal(body.references.length, 1, "non-http references are dropped");

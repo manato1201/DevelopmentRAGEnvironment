@@ -13,6 +13,7 @@ export const KINDS = ["node", "vex", "apex", "shelf"] as const;
 export type RefKind = (typeof KINDS)[number];
 export const SECTION_KEYS = ["what", "use", "example", "example_point", "when"] as const;
 export const SECTION_MAX = 1500;
+export const CODE_MAX = 4000; // コード全文（APEX Script など）。改行と字下げを保つ
 export const MEDIA_MAX_BYTES = 12 * 1024 * 1024;
 export const MEDIA_ID_MAX = 200;
 const MEDIA_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", webm: "video/webm", mp4: "video/mp4" };
@@ -70,6 +71,7 @@ export function cleanEntryBody(value: unknown): Record<string, unknown> | null {
   }
   const conditions = cleanConditions(rec.conditions);
   if (conditions) body.conditions = conditions;
+  if (typeof rec.code === "string" && rec.code.trim()) body.code = rec.code.slice(0, CODE_MAX);
   return body;
 }
 

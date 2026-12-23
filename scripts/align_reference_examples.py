@@ -21,13 +21,16 @@ sys.path.insert(0, str(ROOT / "scripts" / "reference_capture"))
 
 import reference_data as rd  # noqa: E402
 from recipe_common import input_specs  # noqa: E402
+from recipes import RECIPES  # noqa: E402
 from recipes_more import VEX_MORE  # noqa: E402
 from recipes_vex import VEX_RECIPES  # noqa: E402
 from recipes_vex_fill import VEX_FILL, VEX_TEXT_ONLY  # noqa: E402
 
 DEFAULT_CONFIG = Path.home() / ".houdini" / "rag_chatbot_config.json"
-BASE = {"grid": "板（Grid）", "sphere": "球（Sphere）", "box": "箱（Box）"}
-AFTER = {"scatter": "{}に散らした点（Scatter）", "pointjitter": "{}の点を少しずらした、ざらざらの形（Point Jitter）", "attribwrangle": "{}に、色（Cd）を付けたもの"}
+BASE = {"grid": "板（Grid）", "sphere": "球（Sphere）", "box": "箱（Box）",
+        "testgeometry_pighead": "豚の頭（Test Geometry: Pig Head）", "testgeometry_rubbertoy": "ゴムのおもちゃ（Test Geometry: Rubber Toy）"}
+AFTER = {"scatter": "{}に散らした点（Scatter）", "pointjitter": "{}の点を少しずらした、ざらざらの形（Point Jitter）", "attribwrangle": "{}に、色（Cd）を付けたもの",
+         "normal": "{}に、法線（N）を付けたもの（Normal）"}
 
 
 def describe(spec: dict) -> str:
@@ -55,6 +58,13 @@ def example_text(recipe: dict) -> str:
     return f"Attribute Wrangle ノードを置き、Run Over を {run_over} にして、VEXpression に次の式を書きます: {code}　{spare}{source}"
 
 
+def texts() -> list[tuple[str, str, str]]:
+    """(キー, 例, 見るところ) の一覧。撮影と同じ内容にするため、差し替え（recipes_testgeo）の後のレシピ（RECIPES）を使う。"""
+    shot = {r["key"]: r for r in RECIPES}
+    out = [(r["key"], example_text(shot.get(r["key"], r)), shot.get(r["key"], r)["see"] + "。") for r in [*VEX_RECIPES, *VEX_MORE, *VEX_FILL]]
+    return out + [(key, example, point) for key, (example, point) in VEX_TEXT_ONLY.items()]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", default="")
@@ -65,9 +75,7 @@ def main() -> int:
     base_dir = str(os.environ.get("RAGREEL_BRIDGE_DIR") or cfg.get("local_bridge_dir") or "")
     only = {k.strip() for k in args.only.split(",") if k.strip()}
     done = missing = 0
-    texts = [(r["key"], example_text(r), r["see"] + "。") for r in [*VEX_RECIPES, *VEX_MORE, *VEX_FILL]]
-    texts += [(key, example, point) for key, (example, point) in VEX_TEXT_ONLY.items()]
-    for key, example, point in texts:
+    for key, example, point in texts():
         if only and key not in only:
             continue
         path = rd.entry_path(base_dir, "vex", key)

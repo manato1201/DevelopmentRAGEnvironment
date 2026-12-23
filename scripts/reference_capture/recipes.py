@@ -202,3 +202,8 @@ from recipes_shelf import build as _build_shelf  # noqa: E402
 
 _have = {r["key"] for r in RECIPES}
 RECIPES.extend(r for r in _build_shelf(RECIPES) if r["key"] not in _have)
+
+# 形の変化が分かりやすい例は、入力を testGeometry に差し替える（recipes_testgeo.py）。全部のレシピがそろってから
+from recipes_testgeo import apply as _use_test_geometry  # noqa: E402
+
+_use_test_geometry(RECIPES)

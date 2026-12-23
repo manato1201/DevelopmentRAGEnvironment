@@ -119,6 +119,28 @@ def _node_lines(node: dict, esc) -> list[str]:
     return lines
 
 
+def code_rows(raw) -> list[tuple[str, str]]:
+    """撮影のネットワークのうち、表示するノードにつながるノードの、コードの欄の (見出し, コード)。撮ったノードを先に、入力を作るコードを後に。"""
+    cond = clean(raw)
+    if cond is None:
+        return []
+    used = _ancestors(cond["nodes"], cond["display"]) if cond["display"] else {n["name"] for n in cond["nodes"]}
+    main: list[tuple[str, str]] = []
+    setup: list[tuple[str, str]] = []
+    for node in cond["nodes"]:
+        if node["name"] not in used:
+            continue
+        for p in node["parms"]:
+            if p["name"].lower() not in CODE_PARMS or not p["value"].strip():
+                continue
+            where = f"{node['label'] or node['type']} の {p['label']}"
+            if node["name"].startswith("in"):  # 撮影のレシピでは、in0・in0_0 … が、入力を作るノード
+                setup.append((f"入力を作るコード（{where}）", p["value"]))
+            else:
+                main.append((where, p["value"]))
+    return main + setup
+
+
 def html_block(raw) -> str:
     """「同じ結果にする条件」の HTML。条件が無ければ ""。文字は、すべてエスケープする。"""
     cond = clean(raw)
