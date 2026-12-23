@@ -43,6 +43,8 @@ KIND_LABELS = dict(KINDS)
 VEX_DOC_BASE = "https://www.sidefx.com/docs/houdini/vex/functions"
 SEARCH_BASE = "https://www.sidefx.com/search/?q="
 HOUDINI_REFERENCE_URL = "https://raw.githubusercontent.com/manato1201/HoudiniReference/main/data/items.json"
+HOUDINI_REFERENCE_NODES_URL = "https://raw.githubusercontent.com/manato1201/HoudiniReference/main/data/nodes.json"  # ノード解説（自作の文章）
+HOUDINI_REFERENCE_SITE = "https://houdini-reference.vercel.app"
 SECTION_KEYS = ("what", "use", "example", "example_point", "when")
 MAX_FIELD_CHARS = 700
 REFERENCE_MAX_TOKENS = 1800   # 説明 1 件の出力の上限（5 つの欄 × 700 文字以内。思考も数える）
@@ -374,6 +376,46 @@ def match_reference_items(items: list[dict], label: str, kind: str, limit: int =
     return [s[2] for s in scored[:limit]]
 
 
+_NODE_VERSION_RE = re.compile(r"(?:--|-)\d+\.\d+$")
+_SITE_CONTEXTS = {"rop": "out"}  # HoudiniReference の文脈の名前 → 一覧の key の名前（違うものだけ）
+
+
+def _node_form(context: str, type_name: str) -> str:
+    """文脈と型名を、突き合わせる形に（版は落とす。名前空間の :: は、一覧の key と同じ --）。"""
+    return f"{context}/" + _NODE_VERSION_RE.sub("", str(type_name).strip().lower().replace("::", "--"))
+
+
+def match_reference_node(nodes: list[dict], item: dict | None) -> dict | None:
+    """HoudiniReference のノード解説のうち、この項目（ノード）のもの。文脈と型名が一致するものだけ（似た名前では選ばない）。"""
+    if not item or item.get("kind") != "node":
+        return None
+    context, _, name = str(item.get("key") or "").partition("/")
+    want = _node_form(context, name)
+    for node in nodes or []:
+        ctx = str(node.get("context") or "").lower()
+        ctx = _SITE_CONTEXTS.get(ctx, ctx)
+        if any(_node_form(ctx, t) == want for t in str(node.get("type") or "").split(" / ")):  # "block_begin / block_end"
+            return node
+    return None
+
+
+def _node_page_html(node: dict) -> str:
+    """ノード解説の欄: 解説ページへのリンク、注意点、よく使う組み合わせ（それぞれ 3 件まで）。"""
+    esc = html.escape
+    url = f"{HOUDINI_REFERENCE_SITE}/#nodes/{quote(str(node.get('id') or ''))}"
+    figure = "（使う前と後の図つき）" if (node.get("before_after") or {}).get("image") else ""
+    parts = [_heading("HoudiniReference のノード解説"),
+             f'<p style="margin-top:2px"><a href="{esc(url)}">{esc(str(node.get("name") or ""))} の解説を開く{figure}</a></p>']
+    cautions = [str(c) for c in (node.get("cautions") or []) if str(c).strip()][:3]
+    if cautions:
+        parts.append("<p style='margin-bottom:0'><b>注意点</b></p><ul style='margin-top:2px'>" + "".join(f"<li>{esc(c)}</li>" for c in cautions) + "</ul>")
+    combos = [c for c in (node.get("combos") or []) if isinstance(c, dict) and c.get("chain")][:3]
+    if combos:
+        rows = "".join(f"<li>{esc(str(c.get('title') or ''))}: {esc(' → '.join(str(n) for n in c['chain']))}</li>" for c in combos)
+        parts.append(f"<p style='margin-bottom:0'><b>よく使う組み合わせ</b></p><ul style='margin-top:2px'>{rows}</ul>")
+    return "".join(parts)
+
+
 def reference_line(item: dict) -> str:
     """1 件を、1 行に（題名・出典・日付）。"""
     date = str(item.get("published") or "")[:10]
@@ -561,7 +603,7 @@ def media_html(media: list[dict] | None, sources: dict[str, str] | None, width: 
 
 
 def entry_html(item: dict, entry: dict | None, references: list[dict] | None = None, used: bool = False,
-               steps: list[tuple[int, str]] | None = None, media: str = "", author: bool = False, loading: bool = False) -> str:
+               steps: list[tuple[int, str]] | None = None, media: str = "", author: bool = False, loading: bool = False, node_page: dict | None = None) -> str:
     """項目の詳細の HTML。文字は、すべてエスケープする。entry が無いときは、参加者には「まだ用意していません」、開発者（author）には「説明を作る」の案内。
     media は media_html() の結果。loading は、Cloudflare から取っている最中。"""
     esc = html.escape
@@ -601,6 +643,8 @@ def entry_html(item: dict, entry: dict | None, references: list[dict] | None = N
     else:
         parts.append("<p style='color:#fbbf24'>まだ説明がありません。「説明を作る」を押すと、公式のドキュメントと HoudiniReference を元に、AI（設定のモデル）が数秒でまとめます。"
                      "<b>AI を 1 回呼ぶので、Claude の予算を、1 件あたり、入力 約 5,000・出力 約 1,000 トークン使います（約 2〜3 セント。推定）。</b>保存され、次からは、すぐ出ます（予算を使いません）。</p>")
+    if node_page:
+        parts.append(_node_page_html(node_page))
     if references:
         parts.append(_heading("HoudiniReference の関連（出典は、それぞれの元のページ）") + "<ul style='margin-top:2px'>")
         for ref in references[:MAX_REFERENCE_ITEMS]:

@@ -18,7 +18,6 @@ reference_view.py — Reference タブ: ノード・VEX・APEX・シェルフツ
 from __future__ import annotations
 
 import html
-import json
 import os
 import time
 from pathlib import Path
@@ -28,7 +27,7 @@ import panel_bus
 import reference_author as ra
 import reference_data as rd
 import reference_remote as rr
-from reference_author import fetch_reference_items  # noqa: F401 -- 画面とテストが、この名前で使う（本体は reference_author）
+from reference_author import fetch_reference_items, fetch_reference_nodes  # noqa: F401 -- 画面とテストが、この名前で使う（本体は reference_author）
 from panel_actions import button_qss, px, type_font, type_qss
 from PySide6.QtCore import QEvent, QObject, QSize, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QMovie, QPixmap, QTextDocument
@@ -163,6 +162,18 @@ class _EntryFetchWorker(QThread):
             pass
 
 
+class _SiteListWorker(QThread):
+    """HoudiniReference の一覧（記事・ノード解説）を、端末の保存が 1 日より古いときに取り直す。別スレッド。"""
+
+    def __init__(self, base_dir: str, parent=None) -> None:
+        super().__init__(parent)
+        self._base_dir = base_dir
+
+    def run(self) -> None:
+        fetch_reference_items(self._base_dir)  # 例外は投げない
+        fetch_reference_nodes(self._base_dir)
+
+
 class _EntryWorker(QThread):
     """1 項目の説明を作る（公式ドキュメントの取得 → HoudiniReference → AI）。別スレッド。"""
 
@@ -208,6 +219,8 @@ class ReferenceWidget(QWidget):
         self._used: dict[str, set[str]] = {k: set() for k, _ in rd.KINDS}
         self._current: dict | None = None
         self._reference_items: list[dict] | None = None
+        self._reference_nodes: list[dict] | None = None
+        self._site_worker: _SiteListWorker | None = None
         self._worker: _EntryWorker | None = None
         self._remote: dict[str, dict] = rr.load_cached_index(self._cfg_getter() or {})  # Cloudflare にある説明の一覧（保存してあるもの。最新は、タブを開いたときに取る）
         self._index_worker: _IndexWorker | None = None
@@ -374,6 +387,7 @@ class ReferenceWidget(QWidget):
         super().showEvent(event)
         self._pull_used()  # タブを開くたびに、Guide のチュートリアルで使ったものを、読み直す
         self._refresh_index()
+        self._refresh_site_lists()
         self._reload(keep_key=self._current_key())
 
     def _author(self) -> bool:
@@ -393,6 +407,25 @@ class ReferenceWidget(QWidget):
         self._index_worker = _IndexWorker(self._cfg_getter() or {}, force=force)
         self._index_worker.done.connect(self._on_index)
         _start_detached(self._index_worker)
+
+    def _refresh_site_lists(self) -> None:
+        """HoudiniReference の一覧を取りに行く（このパネルで 1 回。取ってあるのが 1 日以内なら、通信しない）。参加者の画面にも、関連が出るように。"""
+        base_dir = str((self._cfg_getter() or {}).get("local_bridge_dir") or "")
+        if self._site_worker is not None or not base_dir:
+            return
+        self._site_worker = _SiteListWorker(base_dir)
+        self._site_worker.finished.connect(self._on_site_lists)
+        _start_detached(self._site_worker)
+
+    def _on_site_lists(self) -> None:
+        """取り終わった: 保存を読み直し、見ている項目の関連が変わったら、表示し直す。"""
+        before = (self._reference_items, self._reference_nodes)
+        self._reference_items = self._reference_nodes = None
+        if self._current is not None and before != (None, None):
+            self._references_for(self._current)
+            self._node_page_for(self._current)
+            if (self._reference_items, self._reference_nodes) != before:
+                self._show(self._current)
 
     def _on_refresh(self) -> None:
         """「再読み込み」: 一覧を、待ち時間（1 時間・1 分）を飛ばして取り直し、見ている説明も取り直す（公開した修正が、反映されない、をなくす）。"""
@@ -556,7 +589,8 @@ class ReferenceWidget(QWidget):
         used = item["key"] in self._used.get(item["kind"], set())
         steps = rd.used_steps(self._guide(), item.get("kind", ""), item.get("key", ""), self._extra_nodes())
         media_block = self._prepare_media(cfg, record)
-        self._detail.setHtml(rd.entry_html(item, entry, references, used, steps, media=media_block, author=author, loading=loading))
+        self._detail.setHtml(rd.entry_html(item, entry, references, used, steps, media=media_block, author=author, loading=loading,
+                                          node_page=self._node_page_for(item)))
         self._make_btn.setEnabled(self._worker is None or not self._worker.isRunning())
         self._make_btn.setText("説明を作り直す" if entry else "説明を作る")
         self._doc_btn.setEnabled(bool(item.get("doc_url")))
@@ -638,16 +672,18 @@ class ReferenceWidget(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def _references_for(self, item: dict) -> list[dict]:
-        """保存してある HoudiniReference の項目から、関係するもの（通信はしない。取得は、説明を作るとき）。"""
+        """保存してある HoudiniReference の項目から、関係するもの（ここでは通信しない。取得は、_refresh_site_lists）。"""
         if self._reference_items is None:
             base_dir = str(self._cfg_getter().get("local_bridge_dir") or "")
-            path = Path(base_dir) / "localRAG" / "reference" / ra.REFERENCE_CACHE_NAME if base_dir else None
-            try:
-                data = json.loads(path.read_text(encoding="utf-8")) if path else {}
-                self._reference_items = [i for i in (data.get("items") or []) if isinstance(i, dict)]
-            except (OSError, ValueError, AttributeError):
-                self._reference_items = []
+            self._reference_items = ra.cached_reference_list(base_dir, ra.REFERENCE_CACHE_NAME, "items")
         return rd.match_reference_items(self._reference_items, item.get("label", ""), item.get("kind", ""), aliases=rd.item_aliases(item), context=rd.item_context(item))
+
+    def _node_page_for(self, item: dict) -> dict | None:
+        """保存してある HoudiniReference のノード解説のうち、この項目のもの。"""
+        if self._reference_nodes is None:
+            base_dir = str(self._cfg_getter().get("local_bridge_dir") or "")
+            self._reference_nodes = ra.cached_reference_list(base_dir, ra.REFERENCE_NODES_CACHE_NAME, "nodes")
+        return rd.match_reference_node(self._reference_nodes, item)
 
     def show_item(self, kind: str, key: str, label: str = "") -> None:
         """指定の項目を開く（Guide の「ノードの説明」から）。一覧に無いときは、名前から作った項目にする。"""
